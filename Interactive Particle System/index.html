@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Particle System (Fixed)</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000000; /* Black background */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Inter', Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+            background-color: #0a0a0a; /* Very dark grey for subtle depth */
+        }
+        #controls {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            padding: 10px;
+            background: rgba(50, 50, 50, 0.7);
+            border-radius: 5px;
+            color: #e0e0e0;
+            font-size: 12px;
+            z-index: 10; /* Ensure controls are on top */
+        }
+    </style>
+</head>
+<body>
+    <canvas id="particleCanvas"></canvas>
+    <div id="controls">
+        Left Click: Explosion<br>
+        Hold Left Button + Move: Paint Particles<br>
+        Mouse: Repels Particles (Default)<br>
+        Press 'T': Toggle Attract/Repel
+    </div>
+
+    <script>
+        const canvas = document.getElementById('particleCanvas');
+        const ctx = canvas.getContext('2d');
+        const controlsDisplay = document.getElementById('controls');
+
+        let particlesArray = [];
+        let mouse = {
+            x: null,
+            y: null,
+            radius: 100, // Area of mouse influence
+            isDown: false,
+            hasMovedSinceDown: false,
+            forceType: 'repel' // 'repel' or 'attract'
+        };
+
+        // --- Configuration ---
+        const PARTICLE_BASE_RADIUS = 2.5;
+        const PARTICLE_LIFE_SPAN = 100; // Frames
+        const PARTICLE_TRAIL_LENGTH = 7; // Slightly longer trail
+        const MOUSE_FORCE_STRENGTH = 1.5;
+        const PAINT_EMISSION_RATE = 3; // Particles per frame while painting
+        const EXPLOSION_PARTICLE_COUNT = 75;
+        const FRICTION = 0.98; // Slows down particles
+
+        // Particle Class
+        class Particle {
+            constructor(x, y, vx, vy, color, life) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.initialLife = life || PARTICLE_LIFE_SPAN * (0.5 + Math.random() * 0.5);
+                this.life = this.initialLife;
+                this.radius = PARTICLE_BASE_RADIUS * (0.5 + Math.random() * 0.8);
+                // Ensure baseColor is always a valid hsl string for parsing
+                this.baseColor = color || `hsl(${Math.random() * 360}, 80%, 60%)`;
+                this.trail = [];
+            }
+
+            // Update particle position and state
+            update() {
+                // Store previous position for trail
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > PARTICLE_TRAIL_LENGTH) {
+                    this.trail.shift();
+                }
+
+                // Mouse interaction
+                if (mouse.x !== null && mouse.y !== null) { // Ensure mouse coordinates are valid
+                    let dx = this.x - mouse.x;
+                    let dy = this.y - mouse.y;
+                    let distance = Math.sqrt(dx * dx + dy * dy);
+
+                    if (distance < mouse.radius) {
+                        // CRITICAL FIX: Prevent division by zero if particle is exactly at mouse position
+                        if (distance === 0) {
+                            distance = 0.001; // Give a tiny distance to avoid NaN
+                            // Optionally, give a tiny random push
+                            // this.vx += (Math.random() - 0.5) * 0.1;
+                            // this.vy += (Math.random() - 0.5) * 0.1;
+                        }
+                        
+                        const forceDirectionX = dx / distance;
+                        const forceDirectionY = dy / distance;
+                        // Strength of force diminishes with distance
+                        const forceStrength = (mouse.radius - distance) / mouse.radius * MOUSE_FORCE_STRENGTH;
+                        
+                        if (mouse.forceType === 'repel') {
+                            this.vx += forceDirectionX * forceStrength;
+                            this.vy += forceDirectionY * forceStrength;
+                        } else { // attract
+                            this.vx -= forceDirectionX * forceStrength;
+                            this.vy -= forceDirectionY * forceStrength;
+                        }
+                    }
+                }
+                
+                // Apply friction
+                this.vx *= FRICTION;
+                this.vy *= FRICTION;
+
+                // Move particle
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Decrease life
+                this.life -= 1;
+
+                // Boundary check (simple wrap around for now)
+                // Ensure canvas dimensions are positive before wrapping
+                if (canvas.width > 0 && canvas.height > 0) {
+                    if (this.x < 0) this.x = canvas.width;
+                    if (this.x > canvas.width) this.x = 0;
+                    if (this.y < 0) this.y = canvas.height;
+                    if (this.y > canvas.height) this.y = 0;
+                }
+            }
+
+            // Draw particle and its trail
+            draw() {
+                // Draw trail
+                for (let i = 0; i < this.trail.length; i++) {
+                    const trailPoint = this.trail[i];
+                    const trailAlpha = (i / this.trail.length) * (this.life / this.initialLife) * 0.5; 
+                    ctx.beginPath();
+                    ctx.arc(trailPoint.x, trailPoint.y, this.radius * ((i+1) / this.trail.length) * 0.8, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${this.getColorHue()}, 80%, 60%, ${trailAlpha})`;
+                    ctx.fill();
+                }
+
+                // Draw particle
+                const currentAlpha = Math.max(0, this.life / this.initialLife); 
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = `hsla(${this.getColorHue()}, 80%, 70%, ${currentAlpha})`; 
+                ctx.strokeStyle = `hsla(${this.getColorHue()}, 90%, 80%, ${currentAlpha * 0.5})`;
+                ctx.lineWidth = 1;
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            getColorHue() {
+                const hueShift = (1 - (this.life / this.initialLife)) * 60; 
+                // IMPROVED REGEX: Correctly parse float hue values
+                const match = this.baseColor.match(/hsl\((\d+(?:\.\d+)?)/);
+                if (match && match[1]) {
+                    const initialHue = parseFloat(match[1]);
+                    return (initialHue + hueShift) % 360;
+                }
+                return Math.random() * 360; // Fallback if parsing fails (shouldn't with constructor guard)
+            }
+        }
+
+        // Initialize canvas and event listeners
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+
+            window.addEventListener('resize', () => {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            });
+
+            canvas.addEventListener('mousemove', (event) => {
+                mouse.x = event.clientX;
+                mouse.y = event.clientY;
+                if (mouse.isDown) {
+                    mouse.hasMovedSinceDown = true;
+                }
+            });
+
+            canvas.addEventListener('mousedown', (event) => {
+                if (event.button === 0) { // Left click
+                    mouse.isDown = true;
+                    mouse.hasMovedSinceDown = false; 
+                }
+            });
+
+            canvas.addEventListener('mouseup', (event) => {
+                 if (event.button === 0) { 
+                    // Ensure mouse coordinates are valid for explosion
+                    if (mouse.isDown && !mouse.hasMovedSinceDown && mouse.x !== null && mouse.y !== null) { 
+                        createExplosion(mouse.x, mouse.y);
+                    }
+                    mouse.isDown = false;
+                    mouse.hasMovedSinceDown = false;
+                }
+            });
+
+            canvas.addEventListener('mouseleave', () => {
+                mouse.x = null;
+                mouse.y = null;
+                // mouse.isDown = false; // Keep isDown state if mouse leaves while pressed
+            });
+             canvas.addEventListener('mouseenter', (event) => { // Update mouse coords if re-entering while pressed
+                if(mouse.isDown){ // only if button is still considered down
+                    mouse.x = event.clientX;
+                    mouse.y = event.clientY;
+                }
+            });
+
+
+            window.addEventListener('keydown', (event) => {
+                if (event.key.toLowerCase() === 't') {
+                    mouse.forceType = (mouse.forceType === 'repel') ? 'attract' : 'repel';
+                    controlsDisplay.innerHTML = `
+                        Left Click: Explosion<br>
+                        Hold Left Button + Move: Paint Particles<br>
+                        Mouse: ${mouse.forceType.charAt(0).toUpperCase() + mouse.forceType.slice(1)}s Particles<br>
+                        Press 'T': Toggle Attract/Repel
+                    `;
+                }
+            });
+
+            animate();
+        }
+
+        // Create a burst of particles
+        function createExplosion(x, y) {
+            // SAFEGUARD: Ensure coordinates are numbers
+            if (typeof x !== 'number' || typeof y !== 'number') return;
+
+            for (let i = 0; i < EXPLOSION_PARTICLE_COUNT; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 5 + 2; 
+                const vx = Math.cos(angle) * speed;
+                const vy = Math.sin(angle) * speed;
+                const color = `hsl(${Math.random() * 360}, 90%, 70%)`;
+                particlesArray.push(new Particle(x, y, vx, vy, color));
+            }
+        }
+
+        // Emit particles while painting
+        function paintParticles() {
+            if (mouse.isDown && mouse.hasMovedSinceDown && mouse.x !== null && mouse.y !== null) {
+                for (let i = 0; i < PAINT_EMISSION_RATE; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * 1.5 + 0.5;
+                    const vx = Math.cos(angle) * speed;
+                    const vy = Math.sin(angle) * speed;
+                    particlesArray.push(new Particle(mouse.x, mouse.y, vx, vy));
+                }
+            }
+        }
+
+        // Handle particle updates and drawing
+        function handleParticles() {
+            for (let i = particlesArray.length - 1; i >= 0; i--) {
+                particlesArray[i].update();
+                particlesArray[i].draw();
+                if (particlesArray[i].life <= 0) {
+                    particlesArray.splice(i, 1); 
+                }
+            }
+        }
+
+        // Animation loop
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+            // Optional: Fading effect for more persistent trails
+            // ctx.fillStyle = 'rgba(0, 0, 0, 0.08)'; // Adjust alpha for trail persistence
+            // ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            paintParticles(); 
+            handleParticles();   
+
+            requestAnimationFrame(animate);
+        }
+
+        // Ensure init is called after DOM is fully loaded, though script at end of body usually suffices
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init(); // Or call directly if DOM is already loaded
+        }
+    </script>
+</body>
+</html>
